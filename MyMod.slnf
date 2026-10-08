@@ -1,0 +1,10 @@
+{
+  "solution": {
+    "path": "MyMod.sln",
+    "projects": [
+      "ClientProject\\WindowsClient.csproj",
+      "ServerProject\\WindowsServer.csproj",
+      "SharedProject\\SharedSource.shproj"
+    ]
+  }
+}

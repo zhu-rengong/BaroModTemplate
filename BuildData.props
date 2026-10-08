@@ -1,0 +1,22 @@
+<Project>
+  <PropertyGroup>
+    <ModName>MyMod</ModName>
+    <!-- Used for the RepositoryUrl assembly metadata injected in SharedItems.props (plugin metadata). -->
+    <RepositoryURL>https://example.com/MyMod</RepositoryURL>
+    <UsePublicizedAssemblies>true</UsePublicizedAssemblies>
+  </PropertyGroup>
+
+  <Import Project="UserBuildData.props" Condition="Exists('UserBuildData.props')" />
+
+  <Import Project="SharedProject\SharedProject.projitems" Label="Shared" />
+  <Import Project="SharedProject\SharedItems.props" />
+
+  <Target Name="CopyFiles" AfterTargets="Build">
+    <ItemGroup>
+      <FilesToCopy Include="$(TargetDir)$(TargetName).dll" />
+      <FilesToCopy Include="$(TargetDir)$(TargetName).deps.json" />
+      <FilesToCopy Include="$(TargetDir)$(TargetName).pdb" />
+    </ItemGroup>
+    <Copy SourceFiles="@(FilesToCopy)" DestinationFolder="$(MSBuildThisFileDirectory)ContentPackageBuilder\Content\bin\$(PlatformName)" />
+  </Target>
+</Project>
