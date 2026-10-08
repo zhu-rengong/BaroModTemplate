@@ -12,6 +12,8 @@ internal sealed record BuildOptions(
     BuildTargetKind? Targets,
     BuildConfiguration? Configuration,
     bool? IncludeBin,
+    bool? PackGit,
+    bool? SkipBuild,
     bool DryRun,
     bool Yes)
 {
@@ -26,10 +28,13 @@ internal sealed record BuildOptions(
           --platforms <list>      Platforms to build: Windows, Linux, Mac. Comma-separated, default all.
           --targets <list>        Targets to build: Client, Server. Comma-separated, default all.
           --configuration <name>  Build configuration: Debug or Release. Default Release.
+          --skip-build            Skip the build stage and only run the content sync.
           --include-bin           Include Content/bin (build outputs) in the sync.
           --exclude-bin           Exclude Content/bin from the sync.
+          --pack-git              Pack the current git commit into Content/<ModName>.zip. Default.
+          --no-pack               Do not pack the current git commit.
           --yes, -y               Skip all prompts. Unspecified options fall back to their defaults:
-                                  all platforms, all targets, Release and bin included.
+                                  all platforms, all targets, Release, bin included, commit packed.
           --dry-run               Print the build commands and the full sync plan without writing anything.
           --help, -h              Print this help.
 
@@ -52,6 +57,8 @@ internal sealed record BuildOptions(
         BuildTargetKind? targets = null;
         BuildConfiguration? configuration = null;
         bool? includeBin = null;
+        bool? packGit = null;
+        bool? skipBuild = null;
         var dryRun = false;
         var yes = false;
 
@@ -90,6 +97,18 @@ internal sealed record BuildOptions(
                     includeBin = false;
                     break;
 
+                case "--pack-git":
+                    packGit = true;
+                    break;
+
+                case "--no-pack":
+                    packGit = false;
+                    break;
+
+                case "--skip-build":
+                    skipBuild = true;
+                    break;
+
                 case "--platforms":
                     if (!TryTakeValue(inlineValue, arguments, ref index, name, out var platformValue, out error)
                         || !BuildMatrix.TryParsePlatforms(platformValue, out var parsedPlatforms, out error))
@@ -126,16 +145,23 @@ internal sealed record BuildOptions(
             }
         }
 
-        options = new BuildOptions(platforms, targets, configuration, includeBin, dryRun, yes);
+        options = new BuildOptions(platforms, targets, configuration, includeBin, packGit, skipBuild, dryRun, yes);
         return ParseOutcome.Success;
     }
 
     internal BuildOptions CompleteInteractively()
     {
+        var skipBuild = SkipBuild ?? AskWhetherToSkipBuild();
+
+        if (skipBuild)
+        {
+            return this with { SkipBuild = true };
+        }
+
         var platforms = Platforms ?? AskPlatforms();
         var targets = Targets ?? AskTargets();
         var configuration = Configuration ?? AskConfiguration();
-        return this with { Platforms = platforms, Targets = targets, Configuration = configuration };
+        return this with { Platforms = platforms, Targets = targets, Configuration = configuration, SkipBuild = false };
     }
 
     internal BuildOptions WithDefaults()
@@ -144,10 +170,17 @@ internal sealed record BuildOptions(
         var targets = Targets ?? BuildTargetKind.All;
         var configuration = Configuration ?? BuildConfiguration.Release;
         var includeBin = IncludeBin ?? true;
-        return this with { Platforms = platforms, Targets = targets, Configuration = configuration, IncludeBin = includeBin };
+        var packGit = PackGit ?? true;
+        var skipBuild = SkipBuild ?? false;
+        return this with { Platforms = platforms, Targets = targets, Configuration = configuration, IncludeBin = includeBin, PackGit = packGit, SkipBuild = skipBuild };
     }
 
-    private static BuildOptions Default => new(null, null, null, null, false, false);
+    private static BuildOptions Default => new(null, null, null, null, null, null, false, false);
+
+    private bool AskWhetherToSkipBuild() =>
+        Platforms is null && Targets is null && Configuration is null
+            ? !ConsolePrompt.AskYesNo("Build the mod projects first?", true)
+            : false;
 
     private static BuildPlatform AskPlatforms()
     {

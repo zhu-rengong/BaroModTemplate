@@ -75,10 +75,11 @@ internal static class ContentSync
         return true;
     }
 
-    internal static SyncPlan CreatePlan(SyncRequest request)
+    internal static SyncPlan CreatePlan(SyncRequest request, IReadOnlyList<string>? pendingFiles = null)
     {
         var sourceFiles = EnumerateFiles(request.SourceDirectory, request);
         var targetFiles = EnumerateFiles(request.TargetDirectory, request);
+        var pending = new HashSet<string>((pendingFiles ?? []).Select(path => path.Replace('\\', '/')), PathComparer);
         var items = new List<SyncItem>();
 
         foreach (var (relativePath, source) in sourceFiles)
@@ -98,10 +99,18 @@ internal static class ContentSync
 
         foreach (var (relativePath, target) in targetFiles)
         {
-            if (!sourceFiles.ContainsKey(relativePath))
+            if (!sourceFiles.ContainsKey(relativePath) && !pending.Contains(relativePath))
             {
                 items.Add(new SyncItem(SyncAction.Delete, relativePath, null, target.Length));
             }
+        }
+
+        foreach (var relativePath in pending)
+        {
+            items.RemoveAll(item => item.Action is not SyncAction.Delete && PathComparer.Equals(item.RelativePath, relativePath));
+            items.Add(targetFiles.TryGetValue(relativePath, out var target)
+                ? new SyncItem(SyncAction.Update, relativePath, null, target.Length)
+                : new SyncItem(SyncAction.Add, relativePath, null, null));
         }
 
         return new SyncPlan([.. items.OrderBy(item => item.Action).ThenBy(item => item.RelativePath, PathComparer)]);
@@ -289,7 +298,9 @@ internal static class ContentSync
 
     private static string DescribeItem(SyncItem item) => item switch
     {
+        { Action: SyncAction.Add, SourceLength: null } => $"+ {item.RelativePath} (pending)",
         { Action: SyncAction.Add } => $"+ {item.RelativePath} ({item.SourceLength} bytes)",
+        { Action: SyncAction.Update, SourceLength: null } => $"~ {item.RelativePath} (pending)",
         { Action: SyncAction.Update } => $"~ {item.RelativePath} ({item.TargetLength} -> {item.SourceLength} bytes)",
         _ => $"- {item.RelativePath} ({item.TargetLength} bytes)",
     };

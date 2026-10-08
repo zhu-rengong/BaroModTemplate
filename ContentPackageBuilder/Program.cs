@@ -7,6 +7,9 @@ internal static class Program
     private const int ExitBuildFailed = 3;
     private const int ExitSyncFailed = 4;
 
+    private const string DeployDirectoryElementName = "ModDeployDir";
+    private const string ModNameElementName = "ModName";
+
     private static async Task<int> Main(string[] args)
     {
         using var cancellation = new CancellationTokenSource();
@@ -69,7 +72,7 @@ internal static class Program
 
         try
         {
-            deployDirectory = UserBuildData.ReadDeployDirectory(layout.UserBuildDataPath);
+            deployDirectory = PropsFile.ReadDirectory(layout.UserBuildDataPath, DeployDirectoryElementName);
         }
         catch (BuildDataException exception)
         {
@@ -90,63 +93,79 @@ internal static class Program
         var platforms = options.Platforms ?? BuildPlatform.All;
         var targets = options.Targets ?? BuildTargetKind.All;
         var configuration = options.Configuration ?? BuildConfiguration.Release;
-        var projects = BuildMatrix.Select(platforms, targets);
-
-        if (projects.Count == 0)
-        {
-            Console.Error.WriteLine("No projects match the selected platforms and targets.");
-            return ExitFailure;
-        }
 
         Console.WriteLine("=== Build ===");
-        Console.WriteLine($"Configuration : {configuration}");
-        Console.WriteLine($"Platforms     : {BuildMatrix.Format(platforms)}");
-        Console.WriteLine($"Targets       : {BuildMatrix.Format(targets)}");
-        Console.WriteLine($"Projects      : {projects.Count}");
 
-        foreach (var project in projects)
+        if (options.SkipBuild ?? false)
         {
-            Console.WriteLine($"  {project.ProjectPath} [{project.RuntimeIdentifier}]");
-        }
-
-        Console.WriteLine();
-
-        if (options.DryRun)
-        {
-            foreach (var project in projects)
-            {
-                Console.WriteLine(ProjectBuilder.FormatCommand(project, configuration, layout.GetProjectPath(project)));
-            }
+            Console.WriteLine("Skipped.");
+            Console.WriteLine();
         }
         else
         {
-            if (interactive && !ConsolePrompt.AskYesNo($"Build {projects.Count} project(s)?", true))
+            var projects = BuildMatrix.Select(platforms, targets);
+
+            if (projects.Count == 0)
             {
-                Console.WriteLine("Cancelled.");
+                Console.Error.WriteLine("No projects match the selected platforms and targets.");
                 return ExitFailure;
             }
 
-            var results = new List<ModBuildResult>(projects.Count);
+            Console.WriteLine($"Configuration : {configuration}");
+            Console.WriteLine($"Platforms     : {BuildMatrix.Format(platforms)}");
+            Console.WriteLine($"Targets       : {BuildMatrix.Format(targets)}");
+            Console.WriteLine($"Projects      : {projects.Count}");
 
             foreach (var project in projects)
             {
-                Console.WriteLine($"--- {project.DisplayName} ---");
-                var result = await ProjectBuilder.BuildAsync(project, configuration, layout.GetProjectPath(project), cancellationToken).ConfigureAwait(false);
-                results.Add(result);
-                Console.WriteLine(result.Succeeded
-                    ? $"--- {project.DisplayName}: succeeded ---"
-                    : $"--- {project.DisplayName}: failed (exit code {result.ExitCode}) ---");
+                Console.WriteLine($"  {project.ProjectPath} [{project.RuntimeIdentifier}]");
+            }
+
+            Console.WriteLine();
+
+            if (options.DryRun)
+            {
+                foreach (var project in projects)
+                {
+                    Console.WriteLine(ProjectBuilder.FormatCommand(project, configuration, layout.GetProjectPath(project)));
+                }
+
                 Console.WriteLine();
             }
-
-            var failedProjects = results.Where(result => !result.Succeeded).Select(result => result.Project.DisplayName).ToArray();
-
-            if (failedProjects.Length > 0)
+            else if (interactive && !ConsolePrompt.AskYesNo($"Build {projects.Count} project(s)?", true))
             {
-                Console.Error.WriteLine($"Build failed for {failedProjects.Length} of {results.Count} project(s): {string.Join(", ", failedProjects)}");
-                Console.Error.WriteLine("Sync skipped.");
-                return ExitBuildFailed;
+                Console.WriteLine("Build skipped; continuing with the sync.");
+                Console.WriteLine();
             }
+            else
+            {
+                var results = new List<ModBuildResult>(projects.Count);
+
+                foreach (var project in projects)
+                {
+                    Console.WriteLine($"--- {project.DisplayName} ---");
+                    var result = await ProjectBuilder.BuildAsync(project, configuration, layout.GetProjectPath(project), cancellationToken).ConfigureAwait(false);
+                    results.Add(result);
+                    Console.WriteLine(result.Succeeded
+                        ? $"--- {project.DisplayName}: succeeded ---"
+                        : $"--- {project.DisplayName}: failed (exit code {result.ExitCode}) ---");
+                    Console.WriteLine();
+                }
+
+                var failedProjects = results.Where(result => !result.Succeeded).Select(result => result.Project.DisplayName).ToArray();
+
+                if (failedProjects.Length > 0)
+                {
+                    Console.Error.WriteLine($"Build failed for {failedProjects.Length} of {results.Count} project(s): {string.Join(", ", failedProjects)}");
+                    Console.Error.WriteLine("Sync skipped.");
+                    return ExitBuildFailed;
+                }
+            }
+        }
+
+        if (!TryPrepareCommitArchive(options, layout, interactive, out var pendingFiles))
+        {
+            return ExitFailure;
         }
 
         var includeBin = options.IncludeBin ?? ConsolePrompt.AskYesNo("Include Content/bin (build outputs) in the sync?", true);
@@ -158,7 +177,7 @@ internal static class Program
             return ExitFailure;
         }
 
-        var plan = ContentSync.CreatePlan(request);
+        var plan = ContentSync.CreatePlan(request, pendingFiles);
         Console.WriteLine();
         ContentSync.Print(request, plan);
 
@@ -200,5 +219,73 @@ internal static class Program
         Console.WriteLine($"Sync complete: {plan.AddCount} added, {plan.UpdateCount} updated, {plan.DeleteCount} removed.");
         Console.WriteLine($"Deployed to {Path.TrimEndingDirectorySeparator(Path.GetFullPath(deployDirectory))}");
         return ExitSuccess;
+    }
+
+    private static bool TryPrepareCommitArchive(BuildOptions options, RepoLayout layout, bool interactive, out IReadOnlyList<string> pendingFiles)
+    {
+        pendingFiles = [];
+
+        if (options.PackGit is false)
+        {
+            return true;
+        }
+
+        string modName;
+
+        try
+        {
+            modName = PropsFile.ReadElementValue(layout.BuildDataPath, ModNameElementName);
+        }
+        catch (BuildDataException exception)
+        {
+            Console.Error.WriteLine(exception.Message);
+            return false;
+        }
+
+        var archiveName = $"{modName}.zip";
+
+        if (options.PackGit is null && interactive && !ConsolePrompt.AskYesNo($"Pack the current git commit into Content/{archiveName}?", true))
+        {
+            return true;
+        }
+
+        if (!GitArchive.TryGetCommitId(layout.Root, out var commitId, out var commitError))
+        {
+            Console.Error.WriteLine(commitError);
+            return false;
+        }
+
+        if (GitArchive.HasUncommittedChanges(layout.Root))
+        {
+            Console.WriteLine($"Note: the working tree has uncommitted changes; only HEAD ({commitId}) is packed.");
+        }
+
+        if (options.DryRun)
+        {
+            Console.WriteLine($"Would pack commit {commitId} into Content/{archiveName}.");
+            pendingFiles = [archiveName];
+            return true;
+        }
+
+        var archivePath = Path.Combine(layout.ContentDirectory, archiveName);
+
+        try
+        {
+            File.Delete(archivePath);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"Failed to replace '{archivePath}': {exception.Message}");
+            return false;
+        }
+
+        if (!GitArchive.TryPack(layout.Root, archivePath, out var packError))
+        {
+            Console.Error.WriteLine(packError);
+            return false;
+        }
+
+        Console.WriteLine($"Packed commit {commitId} into Content/{archiveName} ({new FileInfo(archivePath).Length} bytes).");
+        return true;
     }
 }

@@ -12,6 +12,8 @@ internal sealed record RepoLayout(string Root, string ContentDirectory, string B
 
     internal bool ContentDirectoryExists => Directory.Exists(ContentDirectory);
 
+    internal string BuildDataPath => Path.Combine(Root, BuildDataFileName);
+
     internal static bool TryResolve([NotNullWhen(true)] out RepoLayout? layout)
     {
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)

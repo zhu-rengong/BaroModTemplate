@@ -5,11 +5,9 @@ namespace ContentPackageBuilder;
 
 internal sealed class BuildDataException(string message, Exception? innerException = null) : Exception(message, innerException);
 
-internal static class UserBuildData
+internal static class PropsFile
 {
-    private const string DeployDirectoryElementName = "ModDeployDir";
-
-    internal static string ReadDeployDirectory(string propsPath)
+    internal static string ReadElementValue(string propsPath, string elementName)
     {
         XDocument document;
 
@@ -24,14 +22,21 @@ internal static class UserBuildData
 
         var value = document
             .Descendants()
-            .FirstOrDefault(element => string.Equals(element.Name.LocalName, DeployDirectoryElementName, StringComparison.Ordinal))
+            .FirstOrDefault(element => string.Equals(element.Name.LocalName, elementName, StringComparison.Ordinal))
             ?.Value
             .Trim();
 
         if (string.IsNullOrEmpty(value))
         {
-            throw new BuildDataException($"'{DeployDirectoryElementName}' is missing or empty in '{propsPath}'.");
+            throw new BuildDataException($"'{elementName}' is missing or empty in '{propsPath}'.");
         }
+
+        return value;
+    }
+
+    internal static string ReadDirectory(string propsPath, string elementName)
+    {
+        var value = ReadElementValue(propsPath, elementName);
 
         try
         {
