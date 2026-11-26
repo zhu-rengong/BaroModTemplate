@@ -31,7 +31,7 @@
     <PackageReference Include="Barotrauma.ReferenceAssemblies.Libraries" Version="*-*" />
     <!-- Declares IgnoresAccessChecksToAttribute, which AssemblySettings.cs needs; a patch added later goes through
          the host's IHarmonyProvider rather than a Harmony instance of the mod's own. -->
-    <PackageReference Include="HarmonyX" Version="2.15.0" />
+    <PackageReference Include="HarmonyX" Version="2.16.0" />
   </ItemGroup>
 
   <Import Project="..\References.props" />

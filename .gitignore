@@ -79,3 +79,6 @@ ContentPackageBuilder/Content/*.zip
 .codebuddy/*
 !.codebuddy/rules/
 .VSCodeCounter/*
+
+# per-machine instruction paths, template stays tracked
+AGENTS.local.md
