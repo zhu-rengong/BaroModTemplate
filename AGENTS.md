@@ -7,6 +7,7 @@
 - .NET 8 / C# 12 现代特性，集合表达式、模式匹配、record、FrozenDictionary、主构造函数；file-scoped namespace、可空标注、PascalCase 成员、camelCase 局部变量、显式 `StringComparison`，不为旧语法让路。
 - 不写任何注释与 docstring。
 - 不保留旧代码、兼容层与迁移逻辑，允许破坏性变更。
+- 未经允许，禁止参考非官方Mod、旧实现以及历史提交；禁止浏览除本工作区和 `AGENTS.local.md` 所提及目录外的内容。如有必要，请向用户发起请求。
 - 跨平台（Linux / macOS / Windows），不依赖单一操作系统。
 - 功能实现禁止采取绕弯子的方式、取巧手段、技术怪癖，必须严格走正规途径。
 - 优先借助 `roslyn-codelens-mcp` MCP检索和开发.NET代码，若缺失则跳过。
