@@ -72,7 +72,7 @@ internal static class Program
 
         try
         {
-            deployDirectory = PropsFile.ReadDirectory(layout.UserBuildDataPath, DeployDirectoryElementName);
+            deployDirectory = ResolveDeployDirectory(options, layout);
         }
         catch (BuildDataException exception)
         {
@@ -93,6 +93,24 @@ internal static class Program
         var platforms = options.Platforms ?? BuildPlatform.All;
         var targets = options.Targets ?? BuildTargetKind.All;
         var configuration = options.Configuration ?? BuildConfiguration.Release;
+        var optimization = options.Optimization ?? AssetOptimization.None;
+
+        AssetOptimizer? optimizer = null;
+
+        if (optimization is not AssetOptimization.None)
+        {
+            var cache = AssetCache.Load(layout.AssetCacheDirectory);
+
+            if (!AssetOptimizer.TryCreate(cache, optimization, out optimizer, out var optimizationError))
+            {
+                Console.Error.WriteLine(optimizationError);
+                return ExitFailure;
+            }
+
+            Console.WriteLine($"Optimize      : {AssetOptimizationOptions.Format(optimization)}");
+            Console.WriteLine($"Asset cache   : {layout.AssetCacheDirectory}");
+            Console.WriteLine();
+        }
 
         Console.WriteLine("=== Build ===");
 
@@ -169,7 +187,7 @@ internal static class Program
         }
 
         var includeBin = options.IncludeBin ?? ConsolePrompt.AskYesNo("Include Content/bin (build outputs) in the sync?", true);
-        var request = new SyncRequest(layout.ContentDirectory, layout.BinDirectory, deployDirectory, includeBin, layout.Root);
+        var request = new SyncRequest(layout.ContentDirectory, layout.BinDirectory, deployDirectory, includeBin, layout.Root, optimizer);
 
         if (!ContentSync.TryValidate(request, out var validationError))
         {
@@ -216,10 +234,37 @@ internal static class Program
             return ExitSyncFailed;
         }
 
+        optimizer?.Save();
+
         Console.WriteLine($"Sync complete: {plan.AddCount} added, {plan.UpdateCount} updated, {plan.DeleteCount} removed.");
+
+        if (optimizer is not null)
+        {
+            Console.WriteLine($"Assets: {optimizer.HandledCount} handled, {optimizer.EncodedCount} encoded, {optimizer.ReusedCount} cached, {optimizer.KeptCount} kept as-is, {FormatMegabytes(optimizer.OriginalBytes)} -> {FormatMegabytes(optimizer.OptimizedBytes)}");
+        }
+
         Console.WriteLine($"Deployed to {Path.TrimEndingDirectorySeparator(Path.GetFullPath(deployDirectory))}");
         return ExitSuccess;
     }
+
+    private static string ResolveDeployDirectory(BuildOptions options, RepoLayout layout)
+    {
+        if (string.IsNullOrWhiteSpace(options.DeployDirectory))
+        {
+            return PropsFile.ReadDirectory(layout.UserBuildDataPath, DeployDirectoryElementName);
+        }
+
+        try
+        {
+            return Path.GetFullPath(options.DeployDirectory);
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            throw new BuildDataException($"'{options.DeployDirectory}' is not a usable directory path: {exception.Message}", exception);
+        }
+    }
+
+    private static string FormatMegabytes(long bytes) => $"{bytes / 1048576.0:0.0} MB";
 
     private static bool TryPrepareCommitArchive(BuildOptions options, RepoLayout layout, bool interactive, out IReadOnlyList<string> pendingFiles)
     {

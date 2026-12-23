@@ -14,6 +14,8 @@ internal sealed record BuildOptions(
     bool? IncludeBin,
     bool? PackGit,
     bool? SkipBuild,
+    string? DeployDirectory,
+    AssetOptimization? Optimization,
     bool DryRun,
     bool Yes)
 {
@@ -31,15 +33,24 @@ internal sealed record BuildOptions(
           --skip-build            Skip the build stage and only run the content sync.
           --include-bin           Include Content/bin (build outputs) in the sync.
           --exclude-bin           Exclude Content/bin from the sync.
+          --optimize <list>       Re-encode deployed assets: Textures, Audio, All or None. Comma-separated, default None.
+          --deploy-dir <path>     Override ModDeployDir from UserBuildData.props.
           --pack-git              Pack the current git commit into Content/<ModName>.zip. Default.
           --no-pack               Do not pack the current git commit.
           --yes, -y               Skip all prompts. Unspecified options fall back to their defaults:
-                                  all platforms, all targets, Release, bin included, commit packed.
+                                  all platforms, all targets, Release, bin included, commit packed, no optimization.
           --dry-run               Print the build commands and the full sync plan without writing anything.
           --help, -h              Print this help.
 
         Deployment target:
-          ModDeployDir from UserBuildData.props in the repository root.
+          ModDeployDir from UserBuildData.props in the repository root, unless --deploy-dir is given.
+
+        Asset optimization:
+          Textures  8-bit palette PNG, 256 colors. Content/UI is left untouched.
+          Audio     OGG re-encoded to about 112 kbps mono with ffmpeg.
+                    ffmpeg must be on PATH, or FFMPEG_PATH must point at the executable.
+          Converted assets are cached under ContentPackageBuilder/obj/asset-cache. The files under
+          ContentPackageBuilder/Content are never modified.
 
         Exit codes:
           0  success
@@ -59,6 +70,8 @@ internal sealed record BuildOptions(
         bool? includeBin = null;
         bool? packGit = null;
         bool? skipBuild = null;
+        string? deployDirectory = null;
+        AssetOptimization? optimization = null;
         var dryRun = false;
         var yes = false;
 
@@ -139,13 +152,32 @@ internal sealed record BuildOptions(
                     configuration = parsedConfiguration;
                     break;
 
+                case "--optimize":
+                    if (!TryTakeValue(inlineValue, arguments, ref index, name, out var optimizationValue, out error)
+                        || !AssetOptimizationOptions.TryParse(optimizationValue, out var parsedOptimization, out error))
+                    {
+                        return ParseOutcome.Error;
+                    }
+
+                    optimization = parsedOptimization;
+                    break;
+
+                case "--deploy-dir":
+                    if (!TryTakeValue(inlineValue, arguments, ref index, name, out var deployValue, out error))
+                    {
+                        return ParseOutcome.Error;
+                    }
+
+                    deployDirectory = deployValue;
+                    break;
+
                 default:
                     error = $"Unknown argument '{argument}'.";
                     return ParseOutcome.Error;
             }
         }
 
-        options = new BuildOptions(platforms, targets, configuration, includeBin, packGit, skipBuild, dryRun, yes);
+        options = new BuildOptions(platforms, targets, configuration, includeBin, packGit, skipBuild, deployDirectory, optimization, dryRun, yes);
         return ParseOutcome.Success;
     }
 
@@ -172,10 +204,11 @@ internal sealed record BuildOptions(
         var includeBin = IncludeBin ?? true;
         var packGit = PackGit ?? true;
         var skipBuild = SkipBuild ?? false;
-        return this with { Platforms = platforms, Targets = targets, Configuration = configuration, IncludeBin = includeBin, PackGit = packGit, SkipBuild = skipBuild };
+        var optimization = Optimization ?? AssetOptimization.None;
+        return this with { Platforms = platforms, Targets = targets, Configuration = configuration, IncludeBin = includeBin, PackGit = packGit, SkipBuild = skipBuild, Optimization = optimization };
     }
 
-    private static BuildOptions Default => new(null, null, null, null, null, null, false, false);
+    private static BuildOptions Default => new(null, null, null, null, null, null, null, null, false, false);
 
     private bool AskWhetherToSkipBuild() =>
         Platforms is null && Targets is null && Configuration is null

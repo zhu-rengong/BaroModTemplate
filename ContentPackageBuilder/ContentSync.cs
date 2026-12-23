@@ -9,7 +9,7 @@ internal enum SyncAction : byte
     Delete = 2,
 }
 
-internal sealed record SyncItem(SyncAction Action, string RelativePath, long? SourceLength, long? TargetLength);
+internal sealed record SyncItem(SyncAction Action, string RelativePath, long? SourceLength, long? TargetLength, bool Optimized = false);
 
 internal sealed record SyncPlan(IReadOnlyList<SyncItem> Items)
 {
@@ -20,7 +20,7 @@ internal sealed record SyncPlan(IReadOnlyList<SyncItem> Items)
     internal int DeleteCount => Items.Count(item => item.Action is SyncAction.Delete);
 }
 
-internal sealed record SyncRequest(string SourceDirectory, string BinDirectory, string TargetDirectory, bool IncludeBin, string RepoRoot);
+internal sealed record SyncRequest(string SourceDirectory, string BinDirectory, string TargetDirectory, bool IncludeBin, string RepoRoot, AssetOptimizer? Optimizer = null);
 
 internal static class ContentSync
 {
@@ -84,17 +84,27 @@ internal static class ContentSync
 
         foreach (var (relativePath, source) in sourceFiles)
         {
+            var optimized = request.Optimizer is { } assetOptimizer && assetOptimizer.Handles(relativePath);
+            OptimizedAsset? asset = null;
+
+            if (optimized && request.Optimizer!.TryGetExpected(relativePath, source, out var expected))
+            {
+                asset = expected;
+            }
+
+            var sourceLength = asset?.Length ?? (optimized ? null : source.Length);
+
             if (targetFiles.TryGetValue(relativePath, out var target))
             {
-                if (NeedsCopy(source, target))
+                if (NeedsCopy(source, target, optimized, asset))
                 {
-                    items.Add(new SyncItem(SyncAction.Update, relativePath, source.Length, target.Length));
+                    items.Add(new SyncItem(SyncAction.Update, relativePath, sourceLength, target.Length, optimized));
                 }
 
                 continue;
             }
 
-            items.Add(new SyncItem(SyncAction.Add, relativePath, source.Length, null));
+            items.Add(new SyncItem(SyncAction.Add, relativePath, sourceLength, null, optimized));
         }
 
         foreach (var (relativePath, target) in targetFiles)
@@ -122,6 +132,7 @@ internal static class ContentSync
         Console.WriteLine($"Source      : {Normalize(request.SourceDirectory)}");
         Console.WriteLine($"Target      : {Normalize(request.TargetDirectory)}{(Directory.Exists(request.TargetDirectory) ? string.Empty : " (will be created)")}");
         Console.WriteLine($"Content/bin : {(request.IncludeBin ? "included" : "excluded")}");
+        Console.WriteLine($"Optimize    : {(request.Optimizer is null ? "disabled" : AssetOptimizationOptions.Format(request.Optimizer.Mode))}");
         Console.WriteLine();
 
         PrintGroup(SyncAction.Add, "New", plan);
@@ -149,6 +160,19 @@ internal static class ContentSync
 
             var sourcePath = Path.Combine(request.SourceDirectory, item.RelativePath);
 
+            if (item.Optimized && request.Optimizer is { } payloadOptimizer)
+            {
+                try
+                {
+                    sourcePath = payloadOptimizer.Resolve(item.RelativePath, new FileInfo(sourcePath)).PayloadPath;
+                }
+                catch (Exception exception)
+                {
+                    failures.Add($"Failed to optimize '{item.RelativePath}': {exception.Message}");
+                    continue;
+                }
+            }
+
             if (TryCopy(sourcePath, targetPath, out var copyError))
             {
                 Console.WriteLine($"  {(item.Action is SyncAction.Add ? "+" : "~")} {item.RelativePath}");
@@ -159,6 +183,12 @@ internal static class ContentSync
         }
 
         RemoveEmptyDirectories(request, failures);
+
+        if (request.Optimizer is { } assetOptimizer)
+        {
+            failures.AddRange(assetOptimizer.Failures);
+        }
+
         return failures;
     }
 
@@ -296,18 +326,44 @@ internal static class ContentSync
         }
     }
 
-    private static string DescribeItem(SyncItem item) => item switch
+    private static string DescribeItem(SyncItem item)
     {
-        { Action: SyncAction.Add, SourceLength: null } => $"+ {item.RelativePath} (pending)",
-        { Action: SyncAction.Add } => $"+ {item.RelativePath} ({item.SourceLength} bytes)",
-        { Action: SyncAction.Update, SourceLength: null } => $"~ {item.RelativePath} (pending)",
-        { Action: SyncAction.Update } => $"~ {item.RelativePath} ({item.TargetLength} -> {item.SourceLength} bytes)",
-        _ => $"- {item.RelativePath} ({item.TargetLength} bytes)",
-    };
+        var description = item switch
+        {
+            { Action: SyncAction.Add, SourceLength: null } => $"+ {item.RelativePath} (pending)",
+            { Action: SyncAction.Add } => $"+ {item.RelativePath} ({item.SourceLength} bytes)",
+            { Action: SyncAction.Update, SourceLength: null } => $"~ {item.RelativePath} (pending)",
+            { Action: SyncAction.Update } => $"~ {item.RelativePath} ({item.TargetLength} -> {item.SourceLength} bytes)",
+            _ => $"- {item.RelativePath} ({item.TargetLength} bytes)",
+        };
 
-    private static bool NeedsCopy(FileInfo source, FileInfo target) =>
-        source.Length != target.Length
-        || Math.Abs((source.LastWriteTimeUtc - target.LastWriteTimeUtc).TotalSeconds) > TimestampTolerance.TotalSeconds;
+        return item.Optimized ? description + " [optimized]" : description;
+    }
+
+    private static bool NeedsCopy(FileInfo source, FileInfo target, bool optimized, OptimizedAsset? asset)
+    {
+        if (!optimized)
+        {
+            return source.Length != target.Length
+                || Math.Abs((source.LastWriteTimeUtc - target.LastWriteTimeUtc).TotalSeconds) > TimestampTolerance.TotalSeconds;
+        }
+
+        return asset is null
+            || target.Length != asset.Length
+            || !HashesMatch(target.FullName, asset.Sha256);
+    }
+
+    private static bool HashesMatch(string path, string expected)
+    {
+        try
+        {
+            return string.Equals(AssetCache.HashFile(path), expected, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
 
     private static string GetRelativePath(string root, string path) => Path.GetRelativePath(root, path).Replace('\\', '/');
 

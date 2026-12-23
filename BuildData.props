@@ -2,7 +2,7 @@
   <PropertyGroup>
     <ModName>MyMod</ModName>
     <!-- Used for the RepositoryUrl assembly metadata injected in SharedItems.props (plugin metadata). -->
-    <RepositoryURL>https://example.com/MyMod</RepositoryURL>
+    <RepositoryURL></RepositoryURL>
     <UsePublicizedAssemblies>true</UsePublicizedAssemblies>
   </PropertyGroup>
 

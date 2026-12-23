@@ -9,10 +9,14 @@ internal sealed record RepoLayout(string Root, string ContentDirectory, string B
     private const string ContentDirectoryName = "Content";
     private const string BinDirectoryName = "bin";
     private const string UserBuildDataFileName = "UserBuildData.props";
+    private const string ObjectDirectoryName = "obj";
+    private const string AssetCacheDirectoryName = "asset-cache";
 
     internal bool ContentDirectoryExists => Directory.Exists(ContentDirectory);
 
     internal string BuildDataPath => Path.Combine(Root, BuildDataFileName);
+
+    internal string AssetCacheDirectory => Path.Combine(Path.GetDirectoryName(ContentDirectory) ?? Root, ObjectDirectoryName, AssetCacheDirectoryName);
 
     internal static bool TryResolve([NotNullWhen(true)] out RepoLayout? layout)
     {
