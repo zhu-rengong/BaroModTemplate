@@ -46,7 +46,7 @@ internal sealed record BuildOptions(
           ModDeployDir from UserBuildData.props in the repository root, unless --deploy-dir is given.
 
         Asset optimization:
-          Textures  8-bit palette PNG, 256 colors. Content/UI is left untouched.
+          Textures  8-bit palette PNG, 256 colors. UI directories are left untouched.
           Audio     OGG re-encoded to about 112 kbps mono with ffmpeg.
                     ffmpeg must be on PATH, or FFMPEG_PATH must point at the executable.
           Converted assets are cached under ContentPackageBuilder/obj/asset-cache. The files under

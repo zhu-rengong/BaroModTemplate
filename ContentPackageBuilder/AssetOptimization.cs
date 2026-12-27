@@ -13,19 +13,17 @@ internal enum AssetOptimization : byte
 
 internal static class AssetOptimizationOptions
 {
-    private const string ContentPrefix = "Content/";
     private const string TextureExtension = ".png";
     private const string AudioExtension = ".ogg";
     private const string TexturesName = "Textures";
     private const string AudioName = "Audio";
+    private const string ExcludedDirectoryName = "UI";
 
     private static readonly FrozenSet<string> ExcludedTextures = new[]
     {
-        "Content/Items/DescendantDevicesUI.png",
-        "Content/Items/DeviceUIAtlas.png",
+        "Items/DescendantDevicesUI.png",
+        "Items/DeviceUIAtlas.png",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
-
-    private static readonly string[] ExcludedTextureDirectories = ["Content/UI/"];
 
     internal static bool TryParse(string value, out AssetOptimization optimization, out string error)
     {
@@ -74,16 +72,18 @@ internal static class AssetOptimizationOptions
 
     internal static bool IsTexture(string relativePath, AssetOptimization optimization) =>
         (optimization & AssetOptimization.Textures) != 0
-        && relativePath.StartsWith(ContentPrefix, StringComparison.OrdinalIgnoreCase)
         && relativePath.EndsWith(TextureExtension, StringComparison.OrdinalIgnoreCase)
         && !ExcludedTextures.Contains(relativePath)
-        && !ExcludedTextureDirectories.Any(directory => relativePath.StartsWith(directory, StringComparison.OrdinalIgnoreCase));
+        && !IsInExcludedDirectory(relativePath);
 
     internal static bool IsAudio(string relativePath, AssetOptimization optimization) =>
         (optimization & AssetOptimization.Audio) != 0
-        && relativePath.StartsWith(ContentPrefix, StringComparison.OrdinalIgnoreCase)
         && relativePath.EndsWith(AudioExtension, StringComparison.OrdinalIgnoreCase);
 
     internal static bool IsEligible(string relativePath, AssetOptimization optimization) =>
         IsTexture(relativePath, optimization) || IsAudio(relativePath, optimization);
+
+    private static bool IsInExcludedDirectory(string relativePath) =>
+        relativePath.StartsWith(ExcludedDirectoryName + "/", StringComparison.OrdinalIgnoreCase)
+        || relativePath.Contains("/" + ExcludedDirectoryName + "/", StringComparison.OrdinalIgnoreCase);
 }
