@@ -13,10 +13,12 @@
 
   <Target Name="CopyFiles" AfterTargets="Build">
     <ItemGroup>
+      <StaleFiles Include="$(MSBuildThisFileDirectory)ContentPackageBuilder\Content\bin\$(PlatformName)\*$(BuildTarget).*" />
       <FilesToCopy Include="$(TargetDir)$(TargetName).dll" />
       <FilesToCopy Include="$(TargetDir)$(TargetName).deps.json" />
       <FilesToCopy Include="$(TargetDir)$(TargetName).pdb" />
     </ItemGroup>
+    <Delete Files="@(StaleFiles)" />
     <Copy SourceFiles="@(FilesToCopy)" DestinationFolder="$(MSBuildThisFileDirectory)ContentPackageBuilder\Content\bin\$(PlatformName)" />
   </Target>
 </Project>
